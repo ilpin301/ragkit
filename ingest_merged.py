@@ -371,6 +371,8 @@ def insert_merged(content_list, source_pdf):
     import rag_ingest as base
     from raganything import RAGAnythingConfig
 
+    print(f"models: llm={base.LLM_MODEL} vlm={base.VISION_MODEL}", flush=True)
+
     cfg = RAGAnythingConfig(
         working_dir=base.WORKING_DIR,
         parser="mineru",

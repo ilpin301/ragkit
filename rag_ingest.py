@@ -114,8 +114,9 @@ _NanoVectorDB.save = _streamed_nvdb_save
 
 ZAI_KEY = os.environ["ZAI_API_KEY"]
 BASE_URL = "https://api.z.ai/api/coding/paas/v4"
-LLM_MODEL = "glm-5.3"
-VISION_MODEL = "glm-4.5v"
+# Per-base model: same value as the base's server (lightrag/.env).
+LLM_MODEL = ragbase.env_value("LLM_MODEL") or "glm-5.3"
+VISION_MODEL = ragbase.env_value("VLM_LLM_MODEL") or "glm-4.5v"
 WORKING_DIR = ragbase.STORAGE
 
 _VLM_SEMAPHORE = asyncio.Semaphore(2)
@@ -623,6 +624,7 @@ def build_rag(config, **lightrag_kwargs_overrides):
 
 
 async def main(paths):
+    print(f"models: llm={LLM_MODEL} vlm={VISION_MODEL}", flush=True)
     config = RAGAnythingConfig(
         working_dir=WORKING_DIR,
         parser="mineru",

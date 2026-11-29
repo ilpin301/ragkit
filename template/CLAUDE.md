@@ -24,6 +24,10 @@
 - **Start `lightrag\keepawake.ps1` BEFORE any long run and kill it after**, or the box suspends
   mid-run and the job dies. Confirm it registered with `powercfg /requests`, which must show
   `SYSTEM: [PROCESS] ...pwsh.exe`; `None.` means the block is NOT active and the run must not start.
+- **Ollama runs headless only: hidden `ollama serve`, NEVER the desktop app (`ollama app.exe`).** Before any
+  ingest check `http://127.0.0.1:11434/api/version` first; if it does not answer, start it without asking,
+  then wait until that URL answers:
+  `if (-not (curl.exe -s http://127.0.0.1:11434/api/version)) { $o=(Get-Command ollama -ErrorAction SilentlyContinue).Source; if (-not $o) { $o="$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" }; Start-Process $o -ArgumentList 'serve' -WindowStyle Hidden }`
 - Always launch ingests via the ragkit launcher, detached, never inline:
   `& $env:RAGKIT_HOME\ingest.ps1 -Root <this base> -ListFile <utf8 list>`. It produces
   `lightrag\LOG\ingest_run.log`, which progress checks depend on, and it owns `docker compose`
