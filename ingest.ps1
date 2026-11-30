@@ -208,6 +208,10 @@ if ($ec -eq 0 -and -not $DescFile) {   # description edits run no multimodal LLM
 $eqFallbacks = @(Select-String -LiteralPath $runLog -Pattern '^EQUATION_FALLBACK' -ErrorAction SilentlyContinue).Count
 if ($eqFallbacks -gt 0) { "EQUATION_FALLBACKS=$eqFallbacks" | Add-Content -LiteralPath $runLog -Encoding UTF8 }
 
+# LLM output format errors (tuple-delimiter drops): a note only, $ec untouched.
+$formatErrs = @(Select-String -LiteralPath $runLog -Pattern 'LLM output format error' -ErrorAction SilentlyContinue).Count
+if ($formatErrs -gt 0) { "FORMAT_ERRORS=$formatErrs" | Add-Content -LiteralPath $runLog -Encoding UTF8 }
+
 # Quota monitor reads that failed (QUOTA_CHECK_FAILED in rag_ingest.py): a note only, $ec untouched.
 $quotaFails = @(Select-String -LiteralPath $runLog -Pattern '^QUOTA_CHECK_FAILED' -ErrorAction SilentlyContinue).Count
 if ($quotaFails -gt 0) { "QUOTA_CHECK_FAILURES=$quotaFails" | Add-Content -LiteralPath $runLog -Encoding UTF8 }
@@ -240,13 +244,27 @@ if ($ec -eq 0) {
 # AUTO-CLEAN: a clean success leaves nothing to replay, so drop the LLM/VLM caches and
 # the source's parse artifacts. Runs on the archived log (left untouched: the
 # error-correction pass reads it) and while lightrag is still stopped (stopped at the
-# top, started below), so the server never holds the cache file in memory. Any
-# permanent-loss signal keeps the caches for the repair pass. Never changes $ec.
+# top, started below), so the server never holds the cache file in memory. Never
+# changes $ec.
+# Any issue line in the log (permanent loss, LLM format error, regex fallback,
+# EQUATION_FALLBACK, quota check failure, worker timeout, flush-patch miss, ERROR line)
+# keeps the caches and parse artifacts for the repair pass. An existing
+# LOG\CLEAN_PENDING.txt marker keeps them too; a fresh issue adds a dated entry to it.
+# The marker stays until the user clears it after deciding. Each outcome (done,
+# SKIPPED, FAILED) is appended to the archived log and printed.
+$cleanMarker = Join-Path $LOG 'CLEAN_PENDING.txt'
+$issuePattern = 'Traceback|ABORT|Error generating|RetryError|STALE parse cache|LLM output format error|Using regex fallback|EQUATION_FALLBACK|QUOTA_CHECK_FAILED|Worker timeout|patch_flush_safety\.py did not fit|(?-i)^ERROR'
 if ($ec -eq 0 -and -not $DescFile -and $okLog) {
   try {
-    $sig = Select-String -LiteralPath $okLog -Pattern 'Traceback|ABORT|Error generating|RetryError|STALE parse cache' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($sig) {
-      Write-Host "AUTO-CLEAN SKIPPED: log carries '$($sig.Matches[0].Value)' (line $($sig.LineNumber)), caches kept for the repair pass"
+    $nIssue = @(Select-String -LiteralPath $okLog -Pattern $issuePattern -ErrorAction SilentlyContinue).Count
+    if ($nIssue -gt 0 -or (Test-Path -LiteralPath $cleanMarker)) {
+      if ($nIssue -gt 0) {
+        "$(Get-Date -Format 's')  archived=$okLog  matching_lines=$nIssue" | Add-Content -LiteralPath $cleanMarker -Encoding UTF8
+        $why = "$nIssue matching issue line(s)"
+      } else {
+        $why = 'CLEAN_PENDING.txt marker present'
+      }
+      $msg = "AUTO-CLEAN SKIPPED: $why; LLM/VLM caches and parse artifacts are kept, ask the user before deleting."
     } else {
       $store = Join-Path $baseLr 'data\rag_storage'
       foreach ($f in 'kv_store_llm_response_cache.json', 'vlm_caption_cache.jsonl') {
@@ -261,9 +279,11 @@ if ($ec -eq 0 -and -not $DescFile -and $okLog) {
           $nSrc++
         }
       }
-      Write-Host "AUTO-CLEAN done: llm_cache, vlm_cache, parse artifacts ($nSrc sources)"
+      $msg = "AUTO-CLEAN done: llm_cache, vlm_cache, parse artifacts ($nSrc sources)"
     }
-  } catch { Write-Host "AUTO-CLEAN FAILED: $($_.Exception.Message)" }
+  } catch { $msg = "AUTO-CLEAN FAILED: $($_.Exception.Message)" }
+  Write-Host $msg
+  Add-Content -LiteralPath $okLog -Value $msg -Encoding UTF8 -ErrorAction SilentlyContinue
 }
 
 docker compose start lightrag

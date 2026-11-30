@@ -1,3 +1,4 @@
+> **Keep-and-ask gate (overrides every cleanup step).** If a run shows any issue (LLM output format error, Using regex fallback, EQUATION_FALLBACK, Error generating, RetryError, any ERROR line, Traceback, ABORT, STALE parse cache, QUOTA_CHECK_FAILED, Worker timeout, failed run or check, anything unexpected), even if self-healed, delete nothing (LLM response cache, VLM caption cache, merged_ingest, mineru_output, run logs, `lightrag\LOG\CLEAN_PENDING.txt`); tell the user what happened (counts, affected chunks, what is actually missing from the graph), ask what to do, and act only on the answer; the queue stops, but the Drive push and verification still run; after approval delete only what was approved, then remove `CLEAN_PENDING.txt`.
 
 **Delete the LLM response cache and the VLM caption cache.** Only after `EXITCODE=0` AND every
 verification step has passed AND the post-ingest error-correction pass reports a permanent-loss

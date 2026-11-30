@@ -12,7 +12,7 @@ import sys
 import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "repairs"))
-from patch_flush_safety import patch_file_atomic, patch_lightrag, patch_utils  # noqa: E402
+from patch_flush_safety import patch_file_atomic, patch_lightrag, patch_utils, patch_utils_glm  # noqa: E402
 
 FILE_ATOMIC = '''import os
 logger = None
@@ -72,6 +72,7 @@ for name, fn, src, marker in (
     ("file_atomic", patch_file_atomic, FILE_ATOMIC, "_fsync_file(tmp, workspace)"),
     ("lightrag", patch_lightrag, LIGHTRAG, "Flush start:"),
     ("utils", patch_utils, UTILS, "ragkit: whitespace inside the delimiter"),
+    ("utils_glm", patch_utils_glm, UTILS, "ragkit: glm delimiter variants"),
 ):
     once, status = fn(src)
     assert status == "patched", f"{name}: first pass returned {status}"
@@ -95,10 +96,20 @@ patched, _ = patch_lightrag(LIGHTRAG)
 assert "asyncio.gather" in patched and "return results" in patched, "tail lost"
 
 # the patched fixer repairs whitespace variants and leaves good records alone
+combined_pre, st = patch_utils(UTILS)
+assert st == "patched", st
+combined, st = patch_utils_glm(combined_pre)
+assert st == "patched", f"glm patch returned {st}"
 ns = {}
-exec(patch_utils(UTILS)[0], ns)
+exec(combined, ns)
 fix = ns["fix_tuple_delimiter_corruption"]
 D = "<|#|>"
+for variant in ("<#/|><#/#>", "<#/|>", "<//#|>", "<#@>>", "<#/#>", "<|#3|>"):
+    assert fix(f"T{variant}d", "#", D) == f"T{D}d", variant
+for good in ("T<|#|>d", "e<|#|><|#|>f", "a < b # c > d", "<|COMPLETE|>", "$a<b$ and $c>d$", "<td>#1</td>"):
+    assert fix(good, "#", D) == good, good
+rec = "entity<|#|>Unit Circle<|#|>Concept<#@>>A circular arc splits into exactly 4 fields"
+assert len(fix(rec, "#", D).split(D)) == 4, "record with <#@>> is not 4 fields"
 for bad in ("<|# |>", "<| #|>", "<| # |>", "< |#| >"):
     rec = f"entity{D}BaSO4{D}NaturalObject{bad}Sparingly soluble salt"
     assert fix(rec, "#", D).split(D) == ["entity", "BaSO4", "NaturalObject", "Sparingly soluble salt"], bad

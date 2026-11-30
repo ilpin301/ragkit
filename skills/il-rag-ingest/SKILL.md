@@ -140,6 +140,7 @@ project, so qdrant is expected to stay running through the launch.
   another; attach to it at Step 4 instead.
 - `LAST_FAILURE.txt` present => the previous run failed. Read it (it already contains
   `ingest_triage.py` output with a verdict + hint) and report before doing anything new.
+- `lightrag\LOG\CLEAN_PENDING.txt` present => an earlier run's issues are unresolved. Report its entries to the user and ask before launching anything.
 - **Never wipe `ingest_run.log` before a run.** On `EXITCODE=0` the launcher now ARCHIVES it as
   `ingest_run.<yyyyMMdd_HHmmss>.ok.log` instead of deleting it — that archived log is the required
   input to the Step 6 error-correction pass and must survive until that pass reports zero permanent
@@ -551,12 +552,11 @@ grep -c '<node ' lightrag/data/rag_storage/graph_chunk_entity_relation.graphml
 
 Expect the deleted doc absent, zero rows in `handling`, and the node count DROPPED.
 
-**Benign warning, do not chase it.** `LLM output format error; found 3/4 fields on ENTITY ...` means
-the model emitted a near-miss tuple delimiter, so the record split short and
-`_handle_single_entity_extraction` dropped it whole — nothing partial is written. Measured 0.12%
-(5 of 4043 entities). Only investigate above a few percent.
+**Format-error warnings are an issue: report them.** `LLM output format error; found 3/4 fields on ENTITY ...` means the model mistyped the tuple delimiter, so the record was dropped whole (nothing partial is written). Save the lines, check which dropped entities or relations are actually missing from the graph (the gleaning pass or another record may have supplied them), report the counts and the missing ones, and apply the gate above. The ragkit `patch_flush_safety.py` patches 3 and 4 repair known variants.
 
 ## Step 7 — cleanup and bookkeeping
+
+> **Keep-and-ask gate (overrides every cleanup step).** If a run shows any issue (LLM output format error, Using regex fallback, EQUATION_FALLBACK, Error generating, RetryError, any ERROR line, Traceback, ABORT, STALE parse cache, QUOTA_CHECK_FAILED, Worker timeout, failed run or check, anything unexpected), even if self-healed, delete nothing (LLM response cache, VLM caption cache, merged_ingest, mineru_output, run logs, `lightrag\LOG\CLEAN_PENDING.txt`); tell the user what happened (counts, affected chunks, what is actually missing from the graph), ask what to do, and act only on the answer; the queue stops, but the Drive push and verification still run; after approval delete only what was approved, then remove `CLEAN_PENDING.txt`.
 
 Only after `EXITCODE=0` **and** Step 6 passing **and** the Step 6.5 error-correction pass reports a
 permanent-loss count of zero. `EXITCODE=0` alone never gates cleanup — nothing (the archived log, the
@@ -687,6 +687,8 @@ Gotcha: PowerShell parses `0x80000000` as a signed Int32, so building the flags 
 
 ## Cleanup after success (mandatory)
 
+> **Keep-and-ask gate (overrides every cleanup step).** If a run shows any issue (LLM output format error, Using regex fallback, EQUATION_FALLBACK, Error generating, RetryError, any ERROR line, Traceback, ABORT, STALE parse cache, QUOTA_CHECK_FAILED, Worker timeout, failed run or check, anything unexpected), even if self-healed, delete nothing (LLM response cache, VLM caption cache, merged_ingest, mineru_output, run logs, `lightrag\LOG\CLEAN_PENDING.txt`); tell the user what happened (counts, affected chunks, what is actually missing from the graph), ask what to do, and act only on the answer; the queue stops, but the Drive push and verification still run; after approval delete only what was approved, then remove `CLEAN_PENDING.txt`.
+
 When the run finishes SUCCESSFULLY — `EXITCODE=0`, Step 6 verification passed, AND the Step 6.5
 error-correction pass reports zero permanent losses — do both of these before reporting done:
 
@@ -709,7 +711,7 @@ Remove-Item (Join-Path $Store 'kv_store_llm_response_cache.json')
 Remove-Item (Join-Path $Store 'vlm_caption_cache.jsonl') -ErrorAction SilentlyContinue
 ```
 
-The launcher now does this automatically on a clean success (ragkit `ingest.ps1` AUTO-CLEAN prints `AUTO-CLEAN done` / `SKIPPED` / `FAILED`); run the manual commands only for a skipped/failed case.
+The launcher now does this automatically on a clean success (ragkit `ingest.ps1` AUTO-CLEAN prints `AUTO-CLEAN done` / `SKIPPED` / `FAILED`); AUTO-CLEAN skips everything and keeps caches and parse artifacts when the run log has any issue line or while `lightrag\LOG\CLEAN_PENDING.txt` exists (it appends an entry there on a new issue), and its outcome line is appended to the archived run log; do the manual commands only after the user approved.
 
 LightRAG recreates the file empty on the next run. This is deliberate, not housekeeping: the cache
 exists so a crashed or interrupted run can be replayed without paying for extraction twice, and once

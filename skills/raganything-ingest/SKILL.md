@@ -337,12 +337,9 @@ $env:NO_PROXY='*'; $env:RAGBASE_ROOT=$Root
 & $Py (Join-Path $Kit 'check_vectors.py')                 # rows must equal graph nodes / edges
 ```
 
-## Benign warning, do not chase it
+## Format-error warnings are an issue: report them
 
-`LLM output format error; found 3/4 fields on ENTITY ...` means the model emitted a near-miss tuple
-delimiter, so the record split short. `_handle_single_entity_extraction` returns `None` — the record
-is dropped whole, nothing partial or corrupt is written. Measured 0.12% (5 of 4043 entities, 6 of
-~5000 relations). Only investigate if it climbs past a few percent.
+**Format-error warnings are an issue: report them.** `LLM output format error; found 3/4 fields on ENTITY ...` means the model mistyped the tuple delimiter, so the record was dropped whole (nothing partial is written). Save the lines, check which dropped entities or relations are actually missing from the graph (the gleaning pass or another record may have supplied them), report the counts and the missing ones, and apply the gate above. The ragkit `patch_flush_safety.py` patches 3 and 4 repair known variants.
 
 ## Notes
 
@@ -400,6 +397,8 @@ NEVER do either of these before the correction pass is clean. The archived log i
 correction pass re-checks after every corrective re-ingest — it must survive until that pass reports
 zero permanent losses, not merely until `EXITCODE=0`. On a FAILED or killed run, or a run still
 carrying a permanent loss, both the log and the shells must be KEPT for diagnosis.
+
+> **Keep-and-ask gate (overrides every cleanup step).** If a run shows any issue (LLM output format error, Using regex fallback, EQUATION_FALLBACK, Error generating, RetryError, any ERROR line, Traceback, ABORT, STALE parse cache, QUOTA_CHECK_FAILED, Worker timeout, failed run or check, anything unexpected), even if self-healed, delete nothing (LLM response cache, VLM caption cache, merged_ingest, mineru_output, run logs, `lightrag\LOG\CLEAN_PENDING.txt`); tell the user what happened (counts, affected chunks, what is actually missing from the graph), ask what to do, and act only on the answer; the queue stops, but the Drive push and verification still run; after approval delete only what was approved, then remove `CLEAN_PENDING.txt`.
 
 **Delete the LLM response cache and the VLM caption cache.** Only after `EXITCODE=0` AND every
 verification step has passed AND the error-correction pass reports zero permanent losses:
