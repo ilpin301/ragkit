@@ -1,6 +1,7 @@
 """Self-check for the VLM caption cache. Run: python test_caption_cache.py"""
 import asyncio
 import hashlib
+import json
 import os
 import sys
 import tempfile
@@ -218,6 +219,50 @@ def test_live_caption_call_gets_timeout_and_is_cached():
     finally:
         base.llm_model_func = orig_llm
         base._CAPTION_CACHE_PATH, base._caption_cache = orig_path, orig_cache
+
+
+def _caption_proc():
+    return object.__new__(base._mp.ImageModalProcessor)
+
+
+def _caption_json(description, summary="Short summary."):
+    return ('{"detailed_description": "' + description + '", "entity_info": '
+            '{"entity_name": "plane", "entity_type": "image", "summary": "' + summary + '"}\n}')
+
+
+def test_caption_json_literal_newlines_parse_fully():
+    out = _caption_proc()._try_parse_json(_caption_json("line one\nline two", "sum\nmary"))
+    assert out["detailed_description"] == "line one\nline two", out
+    assert out["entity_info"]["summary"] == "sum\nmary", out
+
+
+def test_caption_json_unescaped_inner_quotes_keep_full_description():
+    raw = _caption_json('An axis labeled "Re z" and one labeled "Im z".', 'The "z" plane.')
+    for parse in (_caption_proc()._try_parse_json, _caption_proc()._robust_json_parse):
+        out = parse(raw)
+        assert out["detailed_description"] == 'An axis labeled "Re z" and one labeled "Im z".', out
+        assert out["entity_info"]["summary"] == 'The "z" plane.', out
+        assert out["entity_info"]["entity_name"] == "plane", out
+    # already-escaped quotes next to unescaped ones are not escaped twice
+    out = _caption_proc()._try_parse_json(_caption_json(r'a \"b\" and "c" end'))
+    assert out["detailed_description"] == 'a "b" and "c" end', out
+
+
+def test_caption_json_valid_is_unchanged():
+    raw = _caption_json(r'x \"q\" \\frac{a}{b}\nnext')
+    assert _caption_proc()._try_parse_json(raw) == json.loads(raw)
+
+
+def test_caption_json_single_backslash_latex_is_left_alone():
+    for latex in (r"\frac{a}{b}", r"\theta", r"\\\beta"):
+        assert _caption_proc()._try_parse_json(_caption_json("first\nsee " + latex)) is None, latex
+
+
+def test_caption_json_entity_info_with_closing_braces_parses():
+    raw = ('{"entity_info": {"entity_name": "n", "entity_type": "image", '
+           '"summary": "the "end""\n  }\n}')
+    out = _caption_proc()._try_parse_json(raw)
+    assert out == {"entity_info": {"entity_name": "n", "entity_type": "image", "summary": 'the "end"'}}, out
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ import sys
 import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "repairs"))
-from patch_flush_safety import patch_file_atomic, patch_lightrag, patch_utils, patch_utils_glm  # noqa: E402
+from patch_flush_safety import patch_file_atomic, patch_lightrag, patch_utils, patch_utils_glm, patch_utils_glm_comma  # noqa: E402
 
 FILE_ATOMIC = '''import os
 logger = None
@@ -73,6 +73,7 @@ for name, fn, src, marker in (
     ("lightrag", patch_lightrag, LIGHTRAG, "Flush start:"),
     ("utils", patch_utils, UTILS, "ragkit: whitespace inside the delimiter"),
     ("utils_glm", patch_utils_glm, UTILS, "ragkit: glm delimiter variants"),
+    ("utils_glm_comma", patch_utils_glm_comma, UTILS, "ragkit: glm comma delimiter"),
 ):
     once, status = fn(src)
     assert status == "patched", f"{name}: first pass returned {status}"
@@ -116,5 +117,17 @@ for bad in ("<|# |>", "<| #|>", "<| # |>", "< |#| >"):
 good = f"entity{D}a{D}b{D}c"
 assert fix(good, "#", D) == good, "good record changed"
 assert fix("pH < 7 | # 3 |", "#", D) == "pH < 7 | # 3 |", "plain text changed"
+
+# comma variant: applied on top of patches 3 and 4, as on an installed utils.py
+full, st = patch_utils_glm_comma(combined)
+assert st == "patched", f"comma patch returned {st}"
+ns_full = {}
+exec(full, ns_full)
+fix_full = ns_full["fix_tuple_delimiter_corruption"]
+rec = f"relation{D}A{D}B{D}keywords<#,|>description"
+assert len(fix(rec, "#", D).split(D)) == 4, "older patches already split the comma variant"
+assert fix_full(rec, "#", D).split(D) == ["relation", "A", "B", "keywords", "description"], "comma variant"
+for good in (f"entity{D}a{D}b{D}c", f"relation{D}a{D}b{D}c{D}d", "a < b #, c > d", f"entity{D}a{D}Concept<#=|>{D}c"):
+    assert fix_full(good, "#", D) == good, good
 
 print("OK: patcher is idempotent, syntax-clean, refuses drifted sources, and fixes spaced delimiters")

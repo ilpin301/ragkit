@@ -514,6 +514,38 @@ def _bmp_init_cached(self, lightrag, modal_caption_func, *args, **kwargs):
 _mp.BaseModalProcessor.__init__ = _bmp_init_cached
 # --- end VLM caption cache ----------------------------------------------------
 
+# Workaround #6: glm-4.5v caption JSON carries literal newlines and unescaped quotes
+# inside string values. Strict parsing fails, and RAG-Anything's regex fallback then
+# silently cuts the description at the first inner quote.
+_orig_try_parse_json = _mp.BaseModalProcessor._try_parse_json
+
+# Odd backslash run + [bfnrt] + letter: single-backslash LaTeX (\frac, \theta) that
+# lenient decoding would silently turn into control characters.
+_LATEX_AS_CONTROL = re.compile(r"(?<!\\)(?:\\\\)*\\[bfnrt][a-z]")
+# A value ends at the quote followed by the next known key or a closing brace.
+_CAPTION_VALUE = re.compile(
+    r'("(?:detailed_description|entity_name|entity_type|summary)"\s*:\s*")(.*?)'
+    r'(?="\s*(?:,\s*"(?:detailed_description|entity_name|entity_type|summary|entity_info)"\s*:|\}))',
+    re.S)
+_UNESCAPED_QUOTE = re.compile(r'(?<!\\)((?:\\\\)*)"')
+
+
+def _try_parse_json_lenient(self, json_str):
+    result = _orig_try_parse_json(self, json_str)
+    if result is not None or not json_str or _LATEX_AS_CONTROL.search(json_str):
+        return result
+    repaired = _CAPTION_VALUE.sub(
+        lambda m: m.group(1) + _UNESCAPED_QUOTE.sub(r'\1\\"', m.group(2)), json_str)
+    for candidate in (json_str, repaired):
+        try:
+            return _json.loads(candidate, strict=False)
+        except ValueError:
+            pass
+    return None
+
+
+_mp.BaseModalProcessor._try_parse_json = _try_parse_json_lenient
+
 
 async def _vision_model_uncached(
     prompt, system_prompt=None, history_messages=[], image_data=None, messages=None, **kwargs

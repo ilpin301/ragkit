@@ -247,13 +247,13 @@ if ($ec -eq 0) {
 # top, started below), so the server never holds the cache file in memory. Never
 # changes $ec.
 # Any issue line in the log (permanent loss, LLM format error, regex fallback,
-# EQUATION_FALLBACK, quota check failure, worker timeout, flush-patch miss, ERROR line)
+# EQUATION_FALLBACK, entity or relationship extraction error, quota check failure, worker timeout, flush-patch miss, ERROR line)
 # keeps the caches and parse artifacts for the repair pass. An existing
 # LOG\CLEAN_PENDING.txt marker keeps them too; a fresh issue adds a dated entry to it.
 # The marker stays until the user clears it after deciding. Each outcome (done,
 # SKIPPED, FAILED) is appended to the archived log and printed.
 $cleanMarker = Join-Path $LOG 'CLEAN_PENDING.txt'
-$issuePattern = 'Traceback|ABORT|Error generating|RetryError|STALE parse cache|LLM output format error|Using regex fallback|EQUATION_FALLBACK|QUOTA_CHECK_FAILED|Worker timeout|patch_flush_safety\.py did not fit|(?-i)^ERROR'
+$issuePattern = 'Traceback|ABORT|Error generating|RetryError|STALE parse cache|LLM output format error|Using regex fallback|EQUATION_FALLBACK|QUOTA_CHECK_FAILED|Worker timeout|patch_flush_safety\.py did not fit|Entity extraction error|Relationship extraction error|(?-i)^ERROR'
 if ($ec -eq 0 -and -not $DescFile -and $okLog) {
   try {
     $nIssue = @(Select-String -LiteralPath $okLog -Pattern $issuePattern -ErrorAction SilentlyContinue).Count

@@ -1,4 +1,4 @@
-"""Apply ragkit's four patches to a lightrag package, idempotently.
+"""Apply ragkit's five patches to a lightrag package, idempotently.
 
     python repairs/patch_flush_safety.py [<lightrag package dir> ...]
 
@@ -28,6 +28,11 @@ tuple delimiters the GLM extractor emits - ``<#/|>``, ``<//#|>``, ``<#@>>``,
 ``<#/#>``, ``<|#3|>`` - so the record keeps its four fields instead of being dropped
 with "LLM output format error". Evidence: 63 format-error lines on MATH_RAG
 Mathematik_Buch-055-066, 2026-11-30, model glm-5.4; ``<|#3|>`` also seen in MECH_RAG logs.
+
+Patch 5 - utils.py (patch_utils_glm_comma, a third utils.py row): repairs
+``<#,|>`` (comma where the leading pipe belongs). ``<#=|>`` is deliberately left
+alone: it occurs as a stutter inside a type field, so converting it would split a
+valid record into too many fields.
 
 Exit 0 if every target ends up patched (or already was), 1 if an anchor was not
 found - upstream moved and the patch needs re-fitting. Never partially writes:
@@ -181,11 +186,27 @@ def patch_utils_glm(src: str) -> tuple[str, str]:
     return src.replace(_DELIM_ANCHOR, _DELIM_ANCHOR + DELIM_GLM_FIX, 1), "patched"
 
 
+DELIM_GLM_COMMA_FIX = r'''
+    # ragkit: glm comma delimiter (<#,|>) -> tuple_delimiter
+    record = re.sub(rf"<{escaped_delimiter_core},\|>", tuple_delimiter, record)
+'''
+
+
+def patch_utils_glm_comma(src: str) -> tuple[str, str]:
+    """Return (new_source, status) for utils.py: GLM comma delimiter (own marker)."""
+    if "ragkit: glm comma delimiter" in src:
+        return src, "already"
+    if src.count(_DELIM_ANCHOR) != 1:
+        return src, "anchor-missing"
+    return src.replace(_DELIM_ANCHOR, _DELIM_ANCHOR + DELIM_GLM_COMMA_FIX, 1), "patched"
+
+
 TARGETS = (
     ("file_atomic.py", patch_file_atomic),
     ("lightrag.py", patch_lightrag),
     ("utils.py", patch_utils),
     ("utils.py", patch_utils_glm),
+    ("utils.py", patch_utils_glm_comma),
 )
 
 

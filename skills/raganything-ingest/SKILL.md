@@ -143,7 +143,7 @@ the serial-fallback line below.
 
 ## rag_ingest.py contains critical patches — DO NOT regenerate the script
 
-`rag_ingest.py` carries 5 monkey-patches + a VLM semaphore that are REQUIRED (raganything 1.3.1 +
+`rag_ingest.py` carries 6 monkey-patches + a VLM semaphore that are REQUIRED (raganything 1.3.1 +
 lightrag-hku 1.5.4 compatibility):
 
 1. `asdict` -> `_build_global_config` redirect in `raganything.modalprocessors`
@@ -159,6 +159,7 @@ lightrag-hku 1.5.4 compatibility):
    cache. Self-check: `test_caption_cache.py`. See [[project_text_caption_cache]].
 6. `_VLM_SEMAPHORE = asyncio.Semaphore(2)` — the z.ai coding endpoint has a CONCURRENCY limit
    (error 1305); do not raise it above 2
+7. Lenient caption JSON parsing (Workaround #6): `_try_parse_json` is patched so glm-4.5v caption JSON with raw newlines and unescaped quotes parses instead of RAG-Anything's regex fallback cutting the description at the first inner quote; single-backslash LaTeX stays literal.
 
 Any edit must preserve all of them. `requirements.txt` is pinned for the same reason — these patches hook
 private call paths that a minor version bump can move silently.
@@ -339,7 +340,7 @@ $env:NO_PROXY='*'; $env:RAGBASE_ROOT=$Root
 
 ## Format-error warnings are an issue: report them
 
-**Format-error warnings are an issue: report them.** `LLM output format error; found 3/4 fields on ENTITY ...` means the model mistyped the tuple delimiter, so the record was dropped whole (nothing partial is written). Save the lines, check which dropped entities or relations are actually missing from the graph (the gleaning pass or another record may have supplied them), report the counts and the missing ones, and apply the gate above. The ragkit `patch_flush_safety.py` patches 3 and 4 repair known variants.
+**Format-error warnings are an issue: report them.** `LLM output format error; found 3/4 fields on ENTITY ...` means the model mistyped the tuple delimiter, so the record was dropped whole (nothing partial is written). Save the lines, check which dropped entities or relations are actually missing from the graph (the gleaning pass or another record may have supplied them), report the counts and the missing ones, and apply the gate above. The ragkit `patch_flush_safety.py` patches 3, 4 and 5 repair known variants.
 
 ## Notes
 
@@ -398,7 +399,7 @@ correction pass re-checks after every corrective re-ingest — it must survive u
 zero permanent losses, not merely until `EXITCODE=0`. On a FAILED or killed run, or a run still
 carrying a permanent loss, both the log and the shells must be KEPT for diagnosis.
 
-> **Keep-and-ask gate (overrides every cleanup step).** If a run shows any issue (LLM output format error, Using regex fallback, EQUATION_FALLBACK, Error generating, RetryError, any ERROR line, Traceback, ABORT, STALE parse cache, QUOTA_CHECK_FAILED, Worker timeout, failed run or check, anything unexpected), even if self-healed, delete nothing (LLM response cache, VLM caption cache, merged_ingest, mineru_output, run logs, `lightrag\LOG\CLEAN_PENDING.txt`); tell the user what happened (counts, affected chunks, what is actually missing from the graph), ask what to do, and act only on the answer; the queue stops, but the Drive push and verification still run; after approval delete only what was approved, then remove `CLEAN_PENDING.txt`.
+> **Keep-and-ask gate (overrides every cleanup step).** If a run shows any issue (LLM output format error, Entity extraction error, Relationship extraction error, Using regex fallback, EQUATION_FALLBACK, Error generating, RetryError, any ERROR line, Traceback, ABORT, STALE parse cache, QUOTA_CHECK_FAILED, Worker timeout, failed run or check, anything unexpected), even if self-healed, delete nothing (LLM response cache, VLM caption cache, merged_ingest, mineru_output, run logs, `lightrag\LOG\CLEAN_PENDING.txt`); tell the user what happened (counts, affected chunks, what is actually missing from the graph), ask what to do, and act only on the answer; the queue stops, but the Drive push and verification still run; after approval delete only what was approved, then remove `CLEAN_PENDING.txt`.
 
 **Delete the LLM response cache and the VLM caption cache.** Only after `EXITCODE=0` AND every
 verification step has passed AND the error-correction pass reports zero permanent losses:
