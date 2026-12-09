@@ -546,6 +546,63 @@ def _try_parse_json_lenient(self, json_str):
 
 _mp.BaseModalProcessor._try_parse_json = _try_parse_json_lenient
 
+# Workaround #7: JSON-escaped LaTeX (\\\frac -> FF+'rac', \\\beta -> BS+'eta') decodes to
+# control chars that are illegal in XML; nx.write_graphml (lxml) then kills the ingest at flush.
+_XML_BAD = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]')
+
+
+def _clean_text(s):
+    # FF/BS are almost always a LaTeX \f / \b command start: restore the backslash first
+    return _XML_BAD.sub('', s.replace('\x08', '\\b').replace('\x0c', '\\f'))
+
+
+def _clean_obj(o):
+    if isinstance(o, str):
+        return _clean_text(o)
+    if isinstance(o, dict):
+        return {k: _clean_obj(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [_clean_obj(v) for v in o]
+    return o
+
+
+_orig_robust_json_parse = _mp.BaseModalProcessor._robust_json_parse
+
+
+def _robust_json_parse_clean(self, response):
+    result = _orig_robust_json_parse(self, response)
+    cleaned = _clean_obj(result)
+    if cleaned != result:
+        print('--- sanitized control chars in modal JSON', flush=True)
+    return cleaned
+
+
+_mp.BaseModalProcessor._robust_json_parse = _robust_json_parse_clean
+
+# Safety net for every other source (entity extraction text etc.): clean values in place
+# right before the graphml write.
+from lightrag.kg.networkx_impl import NetworkXStorage as _NXS
+
+_orig_write_nx_graph = _NXS.write_nx_graph
+
+
+def _write_nx_graph_clean(graph, file_name, workspace="_"):
+    fixed = 0
+    dicts = [graph.graph]
+    dicts += [d for _, d in graph.nodes(data=True)]
+    dicts += [d for _, _, d in graph.edges(data=True)]
+    for d in dicts:
+        for k, v in d.items():
+            if isinstance(v, str) and _XML_BAD.search(v):
+                d[k] = _clean_text(v)
+                fixed += 1
+    if fixed:
+        print(f'--- sanitized {fixed} graph attribute(s) with control chars before graphml write', flush=True)
+    return _orig_write_nx_graph(graph, file_name, workspace)
+
+
+_NXS.write_nx_graph = staticmethod(_write_nx_graph_clean)
+
 
 async def _vision_model_uncached(
     prompt, system_prompt=None, history_messages=[], image_data=None, messages=None, **kwargs
