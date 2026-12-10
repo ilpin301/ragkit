@@ -40,7 +40,9 @@ record that is k fields short (and would be dropped anyway): if exactly k
 delimiter-like junk tokens exist, each becomes the tuple delimiter, else the
 record is left alone. Evidence: 74 format-error lines, 37 relations missing,
 MATH_RAG Math3-03, 2026-12-10; variants ``<#$|>``, ``<|#$|>``, bare ``<|``. It also
-repairs future unknown variants of this family.
+repairs future unknown variants of this family. Patch 6 also collapses the
+stuttered ``<#:|>`` variant (``Concept<#:|>Concept``, also with duplicated real
+fields) before the generic count (MATH_RAG Math3-04, 2026-12-10).
 
 Exit 0 if every target ends up patched (or already was), 1 if an anchor was not
 found - upstream moved and the patch needs re-fitting. Never partially writes:
@@ -233,14 +235,48 @@ DELIM_GENERIC_FIX = r'''    # ragkit: generic short-record delimiter repair
 '''
 
 
+# must run before the generic repair, which would otherwise count a stutter as a missing delimiter
+DELIM_STUTTER_FIX = r'''    # ragkit: stuttered <#:|> delimiter
+    _dup = f"<{delimiter_core}:|>"
+    _n = 4 if record.startswith("entity") else 5 if record.startswith("relation") else 0
+    if _n and _dup in record:
+        _f = record.split(tuple_delimiter)
+        if len(_f) >= _n:
+            # enough fields: copies are junk, keep the first (description stays as is)
+            _g = [p.split(_dup)[0] for p in _f[:-1]] + _f[-1:]
+            if len(_g) > _n:
+                _g = [p for i, p in enumerate(_g) if i == 0 or p != _g[i - 1]]
+            if len(_g) == _n:
+                record = tuple_delimiter.join(_g)
+        else:
+            # short: drop only repeats (the last may be cut off), the generic repair does the rest
+            _g = []
+            for p in _f:
+                _kept = []
+                for s in p.split(_dup):
+                    if not (_kept and (_kept[-1] + _dup).startswith(s)):
+                        _kept.append(s)
+                _g.append(_dup.join(_kept))
+            record = tuple_delimiter.join(_g)
+
+'''
+
+_GENERIC_MARK = "    # ragkit: generic short-record delimiter repair\n"
+
+
 def patch_utils_glm_generic(src: str) -> tuple[str, str]:
-    """Return (new_source, status) for utils.py: generic short-record repair (end of the fixer)."""
-    if "ragkit: generic short-record delimiter repair" in src:
+    """Return (new_source, status) for utils.py: stutter + generic short-record repair (end of the fixer).
+
+    Also upgrades a source that carries only the generic block.
+    """
+    if "ragkit: stuttered <#:|> delimiter" in src:
         return src, "already"
-    if src.count(_TAIL_ANCHOR) != 1:
-        return src, "anchor-missing"
-    head = _TAIL_ANCHOR[: -len("    return record\n")]
-    return src.replace(_TAIL_ANCHOR, head + DELIM_GENERIC_FIX + "    return record\n", 1), "patched"
+    if _GENERIC_MARK not in src:
+        if src.count(_TAIL_ANCHOR) != 1:
+            return src, "anchor-missing"
+        head = _TAIL_ANCHOR[: -len("    return record\n")]
+        src = src.replace(_TAIL_ANCHOR, head + DELIM_GENERIC_FIX + "    return record\n", 1)
+    return src.replace(_GENERIC_MARK, DELIM_STUTTER_FIX + _GENERIC_MARK, 1), "patched"
 
 
 TARGETS = (

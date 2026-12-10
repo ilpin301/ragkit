@@ -12,7 +12,7 @@ import sys
 import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "repairs"))
-from patch_flush_safety import patch_file_atomic, patch_lightrag, patch_utils, patch_utils_glm, patch_utils_glm_comma, patch_utils_glm_generic  # noqa: E402
+from patch_flush_safety import DELIM_STUTTER_FIX, patch_file_atomic, patch_lightrag, patch_utils, patch_utils_glm, patch_utils_glm_comma, patch_utils_glm_generic  # noqa: E402
 
 FILE_ATOMIC = '''import os
 logger = None
@@ -160,5 +160,26 @@ for good in (
     f"relation{D}a{D}b{D}where $<|x|$ holds",
 ):
     assert fix_gen(good, "#", D) == good, good
+
+# stuttered <#:|> variant, and upgrade of a venv that has only the generic block
+v1 = generic.replace(DELIM_STUTTER_FIX, "")
+assert v1 != generic and patch_utils_glm_generic(v1) == (generic, "patched"), "v1 upgrade"
+S = "<#:|>"
+for raw, want in (
+    (f"entity{D}A{S}A{D}Concept{S}Concept{S}Concept{D}Desc", ["entity", "A", "Concept", "Desc"]),
+    (f"entity{D}M{D}T{S}T{D}T{S}T{D}T{D}Desc", ["entity", "M", "T", "Desc"]),
+    (f"relation{D}A{D}B{S}B{D}x, y{S}y{S}x{D}Desc", ["relation", "A", "B", "x, y", "Desc"]),
+    (f"relation{D}A{D}B{D}kw{S}kw{S}Desc", ["relation", "A", "B", "kw", "Desc"]),
+    (f"entity{D}A{D}Concept{S}Desc", ["entity", "A", "Concept", "Desc"]),
+):
+    assert fix_gen(raw, "#", D).split(D) == want, raw
+# never turn a copy into a field; a cut-off runaway record without description stays dropped
+for raw in (
+    f"relation{D}A{D}B{S}B{D}Desc",
+    f"relation{D}A{D}B{D}" + f"kw{S}" * 2000 + "kw<#:|",
+    f"relation{D}A{D}B{D}" + f"kw{S}" * 2000 + "k",
+    f"relation{D}A{D}B{D}" + f"x{S}y{S}" * 500,
+):
+    assert len(fix_gen(raw, "#", D).split(D)) != 5, raw[:60]
 
 print("OK: patcher is idempotent, syntax-clean, refuses drifted sources, and fixes spaced delimiters")
