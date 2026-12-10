@@ -1,4 +1,4 @@
-"""Apply ragkit's five patches to a lightrag package, idempotently.
+"""Apply ragkit's six patches to a lightrag package, idempotently.
 
     python repairs/patch_flush_safety.py [<lightrag package dir> ...]
 
@@ -33,6 +33,14 @@ Patch 5 - utils.py (patch_utils_glm_comma, a third utils.py row): repairs
 ``<#,|>`` (comma where the leading pipe belongs). ``<#=|>`` is deliberately left
 alone: it occurs as a stutter inside a type field, so converting it would split a
 valid record into too many fields.
+
+Patch 6 - utils.py (patch_utils_glm_generic, a fourth utils.py row): generic
+repair that runs after every other normalization. Only for an entity/relation
+record that is k fields short (and would be dropped anyway): if exactly k
+delimiter-like junk tokens exist, each becomes the tuple delimiter, else the
+record is left alone. Evidence: 74 format-error lines, 37 relations missing,
+MATH_RAG Math3-03, 2026-12-10; variants ``<#$|>``, ``<|#$|>``, bare ``<|``. It also
+repairs future unknown variants of this family.
 
 Exit 0 if every target ends up patched (or already was), 1 if an anchor was not
 found - upstream moved and the patch needs re-fitting. Never partially writes:
@@ -201,12 +209,47 @@ def patch_utils_glm_comma(src: str) -> tuple[str, str]:
     return src.replace(_DELIM_ANCHOR, _DELIM_ANCHOR + DELIM_GLM_COMMA_FIX, 1), "patched"
 
 
+_TAIL_ANCHOR = r'''        rf"\|\|{escaped_delimiter_core}\|\|",
+        tuple_delimiter,
+        record,
+    )
+
+    return record
+'''
+
+DELIM_GENERIC_FIX = r'''    # ragkit: generic short-record delimiter repair
+    _expected = 4 if record.startswith("entity") else 5 if record.startswith("relation") else 0
+    _pieces = record.split(tuple_delimiter)
+    _short = _expected - len(_pieces)
+    if _short > 0:
+        # <non-letters with # or |>, or a cut-off "<|word" (not LaTeX $<|x|$, not <|COMPLETE)
+        _junk = re.compile(
+            r"<(?=(?:(?![^\W\d_])[^\s<>]){0,7}[#|])(?:(?![^\W\d_])[^\s<>]){1,8}>+"
+            r"|<\|(?=[^\W\d_])(?!COMPLETE)(?=[^|<>]*\Z)"
+        )
+        if sum(len(_junk.findall(p)) for p in _pieces) == _short:
+            record = tuple_delimiter.join(_junk.sub(lambda m: tuple_delimiter, p) for p in _pieces)
+
+'''
+
+
+def patch_utils_glm_generic(src: str) -> tuple[str, str]:
+    """Return (new_source, status) for utils.py: generic short-record repair (end of the fixer)."""
+    if "ragkit: generic short-record delimiter repair" in src:
+        return src, "already"
+    if src.count(_TAIL_ANCHOR) != 1:
+        return src, "anchor-missing"
+    head = _TAIL_ANCHOR[: -len("    return record\n")]
+    return src.replace(_TAIL_ANCHOR, head + DELIM_GENERIC_FIX + "    return record\n", 1), "patched"
+
+
 TARGETS = (
     ("file_atomic.py", patch_file_atomic),
     ("lightrag.py", patch_lightrag),
     ("utils.py", patch_utils),
     ("utils.py", patch_utils_glm),
     ("utils.py", patch_utils_glm_comma),
+    ("utils.py", patch_utils_glm_generic),
 )
 
 

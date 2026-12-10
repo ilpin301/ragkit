@@ -55,7 +55,7 @@ Derived layout used below: source folder `$Root\IN\` (**ingest ONLY from here**)
 
 ## Step 0 — preflight
 
-**Start keepawake FIRST**, before Docker/Ollama/Drive startup and before any launch — snippet and release rule in "Keep the machine awake" below. It stays on until Step 8 reports VERIFIED.
+**Start keepawake FIRST**, before Docker/Ollama/Drive startup and before any launch — snippet and release rule in "Keep the machine awake" below. It stays on until Step 8 reports VERIFIED AND no question to the user is open AND the cleanup is finished (see "Keep the machine awake").
 
 **Docker down => start it yourself, do not ask.** `docker` failing with
 `failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine` means Docker Desktop
@@ -196,7 +196,7 @@ If the new list holds more than one file, **do NOT put them all in one list file
 **one at a time**, in a full Step 2 → Step 7 cycle per source: probe, slice if needed, launch,
 wait, verify all five, run the error-correction pass, then do the COMPLETE cleanup and bookkeeping
 (ledger, slice deletion, archived log, LLM cache, background shells, project memory), then the Drive
-backup and its cloud verification (Step 8). keepawake is released last, by Step 8.
+backup and its cloud verification (Step 8). keepawake is released last: only after Step 8 VERIFIED, with no question to the user open and the cleanup finished or explicitly kept.
 Only when that source is finished, verified clean AND its backup is VERIFIED in the cloud does the next one start.
 
 Report the queue up front (`3 new: A, B, C — ingesting one at a time, A first`), then one summary
@@ -552,11 +552,11 @@ grep -c '<node ' lightrag/data/rag_storage/graph_chunk_entity_relation.graphml
 
 Expect the deleted doc absent, zero rows in `handling`, and the node count DROPPED.
 
-**Format-error warnings are an issue: report them.** `LLM output format error; found 3/4 fields on ENTITY ...` means the model mistyped the tuple delimiter, so the record was dropped whole (nothing partial is written). Save the lines, check which dropped entities or relations are actually missing from the graph (the gleaning pass or another record may have supplied them), report the counts and the missing ones, and apply the gate above. The ragkit `patch_flush_safety.py` patches 3, 4 and 5 repair known variants.
+**Format-error warnings are an issue: report them.** `LLM output format error; found 3/4 fields on ENTITY ...` means the model mistyped the tuple delimiter, so the record was dropped whole (nothing partial is written). Save the lines, check which dropped entities or relations are actually missing from the graph (the gleaning pass or another record may have supplied them), report the counts and the missing ones, and apply the gate above. The ragkit `patch_flush_safety.py` patches 3-6 repair delimiter variants (patch 6 = generic repair of short records). Standing rule (user decision 2026-12-10, all bases): "Records dropped by format errors are repaired automatically, without asking: for every dropped entity or relation still missing from the graph, create it from the LLM response cache (POST /graph/entity/create, POST /graph/relation/create), verify, report the counts, and if a delimiter variant got past patch 6, extend the patch and its test. Deleting anything (caches, parse artifacts, logs, CLEAN_PENDING.txt) still needs the user's answer."
 
 ## Step 7 — cleanup and bookkeeping
 
-> **Keep-and-ask gate (overrides every cleanup step).** If a run shows any issue (LLM output format error, Entity extraction error, Relationship extraction error, Using regex fallback, EQUATION_FALLBACK, Error generating, RetryError, any ERROR line, Traceback, ABORT, STALE parse cache, QUOTA_CHECK_FAILED, Worker timeout, failed run or check, anything unexpected), even if self-healed, delete nothing (LLM response cache, VLM caption cache, merged_ingest, mineru_output, run logs, `lightrag\LOG\CLEAN_PENDING.txt`); tell the user what happened (counts, affected chunks, what is actually missing from the graph), ask what to do, and act only on the answer; the queue stops, but the Drive push and verification still run; after approval delete only what was approved, then remove `CLEAN_PENDING.txt`.
+> **Keep-and-ask gate (overrides every cleanup step).** If a run shows any issue (LLM output format error, Entity extraction error, Relationship extraction error, Using regex fallback, EQUATION_FALLBACK, Error generating, RetryError, any ERROR line, Traceback, ABORT, STALE parse cache, QUOTA_CHECK_FAILED, Worker timeout, failed run or check, anything unexpected), even if self-healed, delete nothing (LLM response cache, VLM caption cache, merged_ingest, mineru_output, run logs, `lightrag\LOG\CLEAN_PENDING.txt`); tell the user what happened (counts, affected chunks, what is actually missing from the graph), ask what to do, and act only on the answer; the queue stops, but the Drive push and verification still run and keepawake stays ON until the question is answered and the cleanup is finished; after approval delete only what was approved, then remove `CLEAN_PENDING.txt`.
 
 Only after `EXITCODE=0` **and** Step 6 passing **and** the Step 6.5 error-correction pass reports a
 permanent-loss count of zero. `EXITCODE=0` alone never gates cleanup — nothing (the archived log, the
@@ -578,6 +578,7 @@ the input the correction pass re-checks after every corrective re-ingest.
 - append the SOURCE filename (not the slices) to `$Ledger`; if any slice of it failed, add it as a
   commented PARTIAL entry naming the missing page range instead
 - update the base's ingest-state project memory with the new doc count/state — do this without asking
+- commit and merge the ledger (standing approval, user decision 2026-11-30, all bases; do not ask): once the source is verified and recorded in the ledger, and the base is a git repo that tracks lightrag/INGESTED_SOURCES.txt: create branch docs/ledger-<short-source-name> from the default branch, stage ONLY that file by path (never git add -A or -u), commit, push the branch, fast-forward merge it into the default branch (--ff-only), push, check that the remote default-branch hash equals the local HEAD, then delete the branch locally and on origin. This covers the ledger file only, nothing else. If the working tree has other staged changes, the fast-forward is not possible, or a push fails: stop and report. A base without git: skip and say so. An open keep-and-ask gate does not block it, since nothing is deleted from the run's data.
 - `docker ps` to confirm the container came back up (the launcher runs `docker compose start`, which
   fails silently if Docker Desktop is down) — if so, start it with the Step 0 Docker snippet.
 
@@ -594,7 +595,7 @@ closed out before the next launch.
 **Always sweep orphaned vectors after a delete.** `DELETE /documents/delete_document` strands entity
 vectors that the graph no longer has, on clean deletes too. The procedure is in `raganything-ingest`.
 
-## Step 8 — verify the Drive backup reached the cloud (mandatory, gates keepawake release)
+## Step 8 — verify the Drive backup reached the cloud (mandatory, one of the gates for keepawake release)
 
 A plain `rag_sync.ps1 push` exits 1 = PENDING after copying to the local `J:` mount (never read the tool's 'completed' notice as backed up). With `-WaitUpload`, exit 0 = `rag_sync.ps1 status` confirmed the cloud upload and exit 4 = copied but NOT confirmed (stop the queue, keep keepawake and GoogleDriveFS on). The independent cloud check below is still required.
 (~900 MB uploads in the background). keepawake and GoogleDriveFS stay up until the cloud copy matches.
@@ -633,8 +634,8 @@ ask the user to confirm the Drive tray shows the upload finished, and stop the q
 
 f) Never shut down or kill GoogleDriveFS before VERIFIED.
 
-g) On VERIFIED: print one line `BACKUP VERIFIED cloud size=<n> modifiedTime=<t>`, THEN stop keepawake
-(`Stop-Process -Id $ka.Id -Force`) and confirm with `powercfg /requests` that the SYSTEM block is gone.
+g) On VERIFIED: print one line `BACKUP VERIFIED cloud size=<n> modifiedTime=<t>`, THEN, only if no question to the user is open and the cleanup is done as approved (`CLEAN_PENDING.txt` removed) or the user explicitly said keep, stop keepawake
+(`Stop-Process -Id $ka.Id -Force`) and confirm with `powercfg /requests` that the SYSTEM block is gone. Otherwise leave keepawake running and say so in the answer; stop it as the very last action once the question is answered and the cleanup is finished.
 Only now is the source closed out and the next queued source may start at Step 2.
 
 h) The end-of-run summary (Step 7) carries the evidence: local size, cloud size, cloud modifiedTime.
@@ -673,11 +674,11 @@ Expect `SYSTEM: [PROCESS] ...pwsh.exe`. If it says `None.`, the block is NOT act
 
 `keepawake.ps1` holds `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED|ES_AWAYMODE_REQUIRED)` for as long as it lives, so killing the process releases the block automatically — there is no persistent power setting to restore. Display sleep is deliberately still allowed; only system sleep is blocked.
 
-**keepawake is stopped ONLY after Step 8 (cloud backup verification) reports VERIFIED.** Not after `EXITCODE=0`, not after Step 6, not after Step 7 cleanup, not after `rag_sync.ps1 push` exits 0. The push itself (`rag_sync.ps1`) is a RAG process and must run under keepawake. On any failure or unverified case keepawake stays ON and the user is told.
+**keepawake is stopped ONLY when ALL hold: Step 8 (cloud backup verification) reports VERIFIED, no question to the user is still unanswered (e.g. the keep-and-ask cleanup gate), and the cleanup is done as approved (with `CLEAN_PENDING.txt` removed) or the user explicitly said keep. The release is the very last action of the source.** Not after `EXITCODE=0`, not after Step 6, not after Step 7 cleanup, not after `rag_sync.ps1 push` exits 0. The push itself (`rag_sync.ps1`) is a RAG process and must run under keepawake. On any failure or unverified case keepawake stays ON and the user is told. After a Question message the run keeps keepawake ON and says so in the answer. If keepawake was stopped by mistake, restart it and tell the user.
 
-Why: 2026-10-22 keepawake was stopped right after verification; `rag_sync.ps1 push` then ran unprotected, the PC had been idle 2.5 h and Windows slept within 3 s (`Kernel-Power 42`, Sleep Reason: System Idle) in the middle of the push. The push resumed after wake and exited 0, yet the cloud copy ~5 min later still showed the previous day's archive. 2026-11-11: a plain push exited 1 (PENDING) while the harness reported 'completed (exit code 0)' from the following command, so `-WaitUpload` is mandatory.
+Why: 2026-10-22 keepawake was stopped right after verification; `rag_sync.ps1 push` then ran unprotected, the PC had been idle 2.5 h and Windows slept within 3 s (`Kernel-Power 42`, Sleep Reason: System Idle) in the middle of the push. The push resumed after wake and exited 0, yet the cloud copy ~5 min later still showed the previous day's archive. 2026-11-11: a plain push exited 1 (PENDING) while the harness reported 'completed (exit code 0)' from the following command, so `-WaitUpload` is mandatory. 2026-12-02 MATH_RAG chapter 7: keepawake was stopped right after VERIFIED while the cleanup question was still open; Windows slept 7 s later (`Kernel-Power 42`) and a follow-up query hung 4.5 min.
 
-Release (only from Step 8, on VERIFIED):
+Release (only from Step 8, on VERIFIED, with no question open and the cleanup finished or kept):
 
 ```powershell
 Stop-Process -Id $ka.Id -Force
@@ -687,12 +688,12 @@ Gotcha: PowerShell parses `0x80000000` as a signed Int32, so building the flags 
 
 ## Cleanup after success (mandatory)
 
-> **Keep-and-ask gate (overrides every cleanup step).** If a run shows any issue (LLM output format error, Entity extraction error, Relationship extraction error, Using regex fallback, EQUATION_FALLBACK, Error generating, RetryError, any ERROR line, Traceback, ABORT, STALE parse cache, QUOTA_CHECK_FAILED, Worker timeout, failed run or check, anything unexpected), even if self-healed, delete nothing (LLM response cache, VLM caption cache, merged_ingest, mineru_output, run logs, `lightrag\LOG\CLEAN_PENDING.txt`); tell the user what happened (counts, affected chunks, what is actually missing from the graph), ask what to do, and act only on the answer; the queue stops, but the Drive push and verification still run; after approval delete only what was approved, then remove `CLEAN_PENDING.txt`.
+> **Keep-and-ask gate (overrides every cleanup step).** If a run shows any issue (LLM output format error, Entity extraction error, Relationship extraction error, Using regex fallback, EQUATION_FALLBACK, Error generating, RetryError, any ERROR line, Traceback, ABORT, STALE parse cache, QUOTA_CHECK_FAILED, Worker timeout, failed run or check, anything unexpected), even if self-healed, delete nothing (LLM response cache, VLM caption cache, merged_ingest, mineru_output, run logs, `lightrag\LOG\CLEAN_PENDING.txt`); tell the user what happened (counts, affected chunks, what is actually missing from the graph), ask what to do, and act only on the answer; the queue stops, but the Drive push and verification still run and keepawake stays ON until the question is answered and the cleanup is finished; after approval delete only what was approved, then remove `CLEAN_PENDING.txt`.
 
 When the run finishes SUCCESSFULLY — `EXITCODE=0`, Step 6 verification passed, AND the Step 6.5
 error-correction pass reports zero permanent losses — do both of these before reporting done:
 
-1. **Kill every shell process started for this run.** Background waiters, `tail -f` tails, monitors and poll loops — the user's and yours. Use `TaskStop` on each background task id. Leave nothing running EXCEPT `keepawake.ps1`: it is released last, by Step 8, after the cloud backup is VERIFIED (and Step 8's own waiter ends with it).
+1. **Kill every shell process started for this run.** Background waiters, `tail -f` tails, monitors and poll loops — the user's and yours. Use `TaskStop` on each background task id. Leave nothing running EXCEPT `keepawake.ps1`: it is released last, by Step 8, after the cloud backup is VERIFIED, no question to the user is open and the cleanup is finished (and Step 8's own waiter ends with it).
 2. **Delete the archived log** (`ingest_run.<stamp>.ok.log`) and any scratchpad task-output files for this run.
 
 Order matters: kill the tails BEFORE deleting the log, or a live `tail -f` holds the handle.

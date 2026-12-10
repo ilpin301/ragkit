@@ -12,7 +12,7 @@ import sys
 import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "repairs"))
-from patch_flush_safety import patch_file_atomic, patch_lightrag, patch_utils, patch_utils_glm, patch_utils_glm_comma  # noqa: E402
+from patch_flush_safety import patch_file_atomic, patch_lightrag, patch_utils, patch_utils_glm, patch_utils_glm_comma, patch_utils_glm_generic  # noqa: E402
 
 FILE_ATOMIC = '''import os
 logger = None
@@ -65,6 +65,13 @@ def fix_tuple_delimiter_corruption(record, delimiter_core, tuple_delimiter):
     escaped_delimiter_core = re.escape(delimiter_core)
 
     record = re.sub(rf"<\\|?{escaped_delimiter_core}\\|?>", tuple_delimiter, record)
+
+    record = re.sub(
+        rf"\\|\\|{escaped_delimiter_core}\\|\\|",
+        tuple_delimiter,
+        record,
+    )
+
     return record
 '''
 
@@ -74,6 +81,7 @@ for name, fn, src, marker in (
     ("utils", patch_utils, UTILS, "ragkit: whitespace inside the delimiter"),
     ("utils_glm", patch_utils_glm, UTILS, "ragkit: glm delimiter variants"),
     ("utils_glm_comma", patch_utils_glm_comma, UTILS, "ragkit: glm comma delimiter"),
+    ("utils_glm_generic", patch_utils_glm_generic, UTILS, "ragkit: generic short-record delimiter repair"),
 ):
     once, status = fn(src)
     assert status == "patched", f"{name}: first pass returned {status}"
@@ -87,7 +95,7 @@ for name, fn, src, marker in (
 
     drifted = src.replace("write_fn(tmp)", "write_fn(TMP)").replace(
         "async def _flush_one(storage_inst) -> None:", "async def _flush_one(inst):"
-    ).replace("re.escape(delimiter_core)", "re.escape(core)")
+    ).replace("re.escape(delimiter_core)", "re.escape(core)").replace("    return record\n", "    return rec\n")
     moved, status = fn(drifted)
     assert status == "anchor-missing", f"{name}: drifted source returned {status}"
     assert moved == drifted, f"{name}: drifted source was modified anyway"
@@ -129,5 +137,28 @@ assert len(fix(rec, "#", D).split(D)) == 4, "older patches already split the com
 assert fix_full(rec, "#", D).split(D) == ["relation", "A", "B", "keywords", "description"], "comma variant"
 for good in (f"entity{D}a{D}b{D}c", f"relation{D}a{D}b{D}c{D}d", "a < b #, c > d", f"entity{D}a{D}Concept<#=|>{D}c"):
     assert fix_full(good, "#", D) == good, good
+
+# generic short-record repair, on top of patches 3-5
+generic, st = patch_utils_glm_generic(full)
+assert st == "patched", f"generic patch returned {st}"
+assert patch_utils_glm_generic(generic) == (generic, "already")
+ns_gen = {}
+exec(generic, ns_gen)
+fix_gen = ns_gen["fix_tuple_delimiter_corruption"]
+for variant in ("<#$|>", "<|#$|>", "<#~~|>"):
+    rec = f"entity{D}Name{D}Concept{variant}Description"
+    assert len(fix_full(rec, "#", D).split(D)) == 3, variant
+    assert fix_gen(rec, "#", D).split(D) == ["entity", "Name", "Concept", "Description"], variant
+rec = f"relation{D}A{D}B<|keywords{D}desc"
+assert len(fix_full(rec, "#", D).split(D)) == 4
+assert fix_gen(rec, "#", D).split(D) == ["relation", "A", "B", "keywords", "desc"], "bare <|"
+for good in (
+    "<|COMPLETE|>",
+    f"relation{D}a{D}b{D}c{D}where $|x|<|y|$ holds",
+    f"entity{D}a{D}Concept<#=|>{D}c",
+    f"entity{D}a{D}b<#$|>c<#~|>d",
+    f"relation{D}a{D}b{D}where $<|x|$ holds",
+):
+    assert fix_gen(good, "#", D) == good, good
 
 print("OK: patcher is idempotent, syntax-clean, refuses drifted sources, and fixes spaced delimiters")

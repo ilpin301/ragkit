@@ -340,7 +340,7 @@ $env:NO_PROXY='*'; $env:RAGBASE_ROOT=$Root
 
 ## Format-error warnings are an issue: report them
 
-**Format-error warnings are an issue: report them.** `LLM output format error; found 3/4 fields on ENTITY ...` means the model mistyped the tuple delimiter, so the record was dropped whole (nothing partial is written). Save the lines, check which dropped entities or relations are actually missing from the graph (the gleaning pass or another record may have supplied them), report the counts and the missing ones, and apply the gate above. The ragkit `patch_flush_safety.py` patches 3, 4 and 5 repair known variants.
+**Format-error warnings are an issue: report them.** `LLM output format error; found 3/4 fields on ENTITY ...` means the model mistyped the tuple delimiter, so the record was dropped whole (nothing partial is written). Save the lines, check which dropped entities or relations are actually missing from the graph (the gleaning pass or another record may have supplied them), report the counts and the missing ones, and apply the gate above. The ragkit `patch_flush_safety.py` patches 3-6 repair delimiter variants (patch 6 = generic repair of short records). Standing rule (user decision 2026-12-10, all bases): "Records dropped by format errors are repaired automatically, without asking: for every dropped entity or relation still missing from the graph, create it from the LLM response cache (POST /graph/entity/create, POST /graph/relation/create), verify, report the counts, and if a delimiter variant got past patch 6, extend the patch and its test. Deleting anything (caches, parse artifacts, logs, CLEAN_PENDING.txt) still needs the user's answer."
 
 ## Notes
 
