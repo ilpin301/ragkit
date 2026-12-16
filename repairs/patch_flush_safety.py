@@ -42,7 +42,11 @@ record is left alone. Evidence: 74 format-error lines, 37 relations missing,
 MATH_RAG Math3-03, 2026-12-10; variants ``<#$|>``, ``<|#$|>``, bare ``<|``. It also
 repairs future unknown variants of this family. Patch 6 also collapses the
 stuttered ``<#:|>`` variant (``Concept<#:|>Concept``, also with duplicated real
-fields) before the generic count (MATH_RAG Math3-04, 2026-12-10).
+fields) before the generic count (MATH_RAG Math3-04, 2026-12-10). ``<[#|]`` is
+rewritten to ``<#:|>`` first, so the same two repairs cover it. ``<#, description:``
+(label in place of ``|>``, MATH_RAG 2026-12-14) becomes the delimiter in entity/relation
+records; a record that is still short stays dropped. ``<|>#|>`` (every delimiter of an
+entity/relation record written that way, MATH_RAG 2026-12-16) becomes the delimiter first.
 
 Exit 0 if every target ends up patched (or already was), 1 if an anchor was not
 found - upstream moved and the patch needs re-fitting. Never partially writes:
@@ -261,22 +265,68 @@ DELIM_STUTTER_FIX = r'''    # ragkit: stuttered <#:|> delimiter
 
 '''
 
+# rewritten to the <#:|> form so the two blocks below handle it (stutter or missing delimiter)
+DELIM_BRACKET_FIX = r'''    # ragkit: bracket <[#|] delimiter
+    if record.startswith(("entity", "relation")):
+        record = record.replace(f"<[{delimiter_core}|]", f"<{delimiter_core}:|>")
+
+'''
+
+DELIM_LABEL_FIX = r'''    # ragkit: labelled <#, description: delimiter
+    if record.startswith(("entity", "relation")):
+        record = re.sub(rf"<{escaped_delimiter_core},\s*description:\s*", lambda m: tuple_delimiter, record)
+
+'''
+
+# a full-count record with a "placeholder" field is model junk: remove the field so it is dropped as short
+DELIM_PLACEHOLDER_FIX = r'''    # ragkit: placeholder field
+    _n = 4 if record.startswith("entity") else 5 if record.startswith("relation") else 0
+    _f = record.split(tuple_delimiter)
+    if _n and len(_f) == _n:
+        record = tuple_delimiter.join(p for p in _f if p.strip().lower() != "placeholder")
+
+'''
+
+# the model writes <|>#|> for every delimiter of a record; the generic repair would only fix the <|> part and leave "#|>" junk
+DELIM_PIPEGT_FIX = r'''    # ragkit: pipe-gt delimiter
+    if record.startswith(("entity", "relation")):
+        record = record.replace(f"<|>{delimiter_core}|>", tuple_delimiter)
+
+'''
+
+_PIPEGT_MARK = "    # ragkit: pipe-gt delimiter\n"
+_PLACEHOLDER_MARK = "    # ragkit: placeholder field\n"
+_LABEL_MARK = "    # ragkit: labelled <#, description: delimiter\n"
+_BRACKET_MARK = "    # ragkit: bracket <[#|] delimiter\n"
+_STUTTER_MARK = "    # ragkit: stuttered <#:|> delimiter\n"
 _GENERIC_MARK = "    # ragkit: generic short-record delimiter repair\n"
 
 
 def patch_utils_glm_generic(src: str) -> tuple[str, str]:
-    """Return (new_source, status) for utils.py: stutter + generic short-record repair (end of the fixer).
+    """Return (new_source, status) for utils.py: label + bracket + stutter + generic + placeholder repair (end of the fixer).
 
-    Also upgrades a source that carries only the generic block.
+    Also upgrades a source that carries only some of these blocks.
     """
-    if "ragkit: stuttered <#:|> delimiter" in src:
+    if _BRACKET_MARK in src and _PLACEHOLDER_MARK in src and _LABEL_MARK in src and _PIPEGT_MARK in src:
         return src, "already"
     if _GENERIC_MARK not in src:
         if src.count(_TAIL_ANCHOR) != 1:
             return src, "anchor-missing"
         head = _TAIL_ANCHOR[: -len("    return record\n")]
         src = src.replace(_TAIL_ANCHOR, head + DELIM_GENERIC_FIX + "    return record\n", 1)
-    return src.replace(_GENERIC_MARK, DELIM_STUTTER_FIX + _GENERIC_MARK, 1), "patched"
+    if _STUTTER_MARK not in src:
+        src = src.replace(_GENERIC_MARK, DELIM_STUTTER_FIX + _GENERIC_MARK, 1)
+    if _BRACKET_MARK not in src:
+        src = src.replace(_STUTTER_MARK, DELIM_BRACKET_FIX + _STUTTER_MARK, 1)
+    if _LABEL_MARK not in src:
+        src = src.replace(_BRACKET_MARK, DELIM_LABEL_FIX + _BRACKET_MARK, 1)
+    if _PIPEGT_MARK not in src:
+        src = src.replace(_LABEL_MARK, DELIM_PIPEGT_FIX + _LABEL_MARK, 1)
+    if _PLACEHOLDER_MARK not in src:
+        # after the generic repair's last statement, so it sees the repaired fields
+        end = src.index("    return record\n", src.index(_GENERIC_MARK))
+        src = src[:end] + DELIM_PLACEHOLDER_FIX + src[end:]
+    return src, "patched"
 
 
 TARGETS = (

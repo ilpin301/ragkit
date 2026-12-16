@@ -12,7 +12,7 @@ import sys
 import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "repairs"))
-from patch_flush_safety import DELIM_STUTTER_FIX, patch_file_atomic, patch_lightrag, patch_utils, patch_utils_glm, patch_utils_glm_comma, patch_utils_glm_generic  # noqa: E402
+from patch_flush_safety import DELIM_BRACKET_FIX, DELIM_LABEL_FIX, DELIM_PIPEGT_FIX, DELIM_PLACEHOLDER_FIX, DELIM_STUTTER_FIX, patch_file_atomic, patch_lightrag, patch_utils, patch_utils_glm, patch_utils_glm_comma, patch_utils_glm_generic  # noqa: E402
 
 FILE_ATOMIC = '''import os
 logger = None
@@ -162,7 +162,7 @@ for good in (
     assert fix_gen(good, "#", D) == good, good
 
 # stuttered <#:|> variant, and upgrade of a venv that has only the generic block
-v1 = generic.replace(DELIM_STUTTER_FIX, "")
+v1 = generic.replace(DELIM_STUTTER_FIX, "").replace(DELIM_BRACKET_FIX, "")
 assert v1 != generic and patch_utils_glm_generic(v1) == (generic, "patched"), "v1 upgrade"
 S = "<#:|>"
 for raw, want in (
@@ -181,5 +181,65 @@ for raw in (
     f"relation{D}A{D}B{D}" + f"x{S}y{S}" * 500,
 ):
     assert len(fix_gen(raw, "#", D).split(D)) != 5, raw[:60]
+
+# bracket <[#|] variant, and upgrade of a venv without that block
+v2 = generic.replace(DELIM_BRACKET_FIX, "")
+assert v2 != generic and patch_utils_glm_generic(v2) == (generic, "patched"), "v2 upgrade"
+B = "<[#|]"
+for raw, want in (
+    (f"entity{D}Unit Ball{D}Concept{B}Concept{D}description", ["entity", "Unit Ball", "Concept", "description"]),
+    (f"relation{D}Unit Ball{D}R^2{B}defined in{D}description", ["relation", "Unit Ball", "R^2", "defined in", "description"]),
+    (f"relation{D}A{D}B{D}illustrates{B}description", ["relation", "A", "B", "illustrates", "description"]),
+    (f"relation{B}A{D}B{D}keywords{D}description", ["relation", "A", "B", "keywords", "description"]),
+):
+    assert fix_gen(raw, "#", D).split(D) == want, raw
+for good in (
+    f"entity{D}a{D}b{D}c",
+    f"relation{D}a{D}b{D}[#|] x <[0,1]> <[#| y{D}a<[b] # c",
+    f"text with {B} outside a record",
+):
+    assert fix_gen(good, "#", D) == good, good
+
+# "placeholder" is model junk: never a description, keyword or name; upgrade of a venv without that block
+v3 = generic.replace(DELIM_PLACEHOLDER_FIX, "")
+assert v3 != generic and patch_utils_glm_generic(v3) == (generic, "patched"), "v3 upgrade"
+H = "<#|>"
+for raw in (
+    f"relation{D}Polar Coordinate Transformation{D}Coordinate Transformation{H}placeholder",
+    f"relation{D}Polar Coordinate Transformation{D}Coordinate Transformation{D}example of, instance of{H}placeholder",
+    f"relation{D}Transformation Theorem{D}Coordinate Transformation{D}defines, characterizes{H}placeholder",
+    f"entity{D}Placeholder{D}Concept{D}Desc",
+):
+    assert len(fix_gen(raw, "#", D).split(D)) < (4 if raw.startswith("entity") else 5), raw
+assert fix_gen(f"relation{D}A{D}B{D}kw{H}Desc", "#", D).split(D) == ["relation", "A", "B", "kw", "Desc"]
+assert fix_gen(f"entity{D}A{D}Concept{H}Desc", "#", D).split(D) == ["entity", "A", "Concept", "Desc"]
+good = f"entity{D}a{D}Concept{D}A placeholder variable."
+assert fix_gen(good, "#", D) == good
+
+# "<#, description:" in place of the delimiter; upgrade of a venv without that block
+v4 = generic.replace(DELIM_LABEL_FIX, "")
+assert v4 != generic and patch_utils_glm_generic(v4) == (generic, "patched"), "v4 upgrade"
+for label in ("<#, description: ", "<#,description:", "<#,  description:  "):
+    rec = f"relation{D}A{D}B{D}kw{label}Desc"
+    assert fix_gen(rec, "#", D).split(D) == ["relation", "A", "B", "kw", "Desc"], label
+    assert fix_gen(f"entity{D}A{D}Concept{label}Desc", "#", D).split(D) == ["entity", "A", "Concept", "Desc"], label
+# one more delimiter missing: stays short, no invented keywords
+assert fix_gen(f"relation{D}A{D}B<#, description: Desc", "#", D).split(D) == ["relation", "A", "B", "Desc"]
+for good in (
+    f"relation{D}a{D}b{D}c{D}the description: x <#, y",
+    f"entity{D}a{D}b{D}for i <#, description of n",
+    "text <#, description: outside a record",
+):
+    assert fix_gen(good, "#", D) == good, good
+
+# "<|>#|>" for every delimiter; upgrade of a venv without that block
+v5 = generic.replace(DELIM_PIPEGT_FIX, "")
+assert v5 != generic and patch_utils_glm_generic(v5) == (generic, "patched"), "v5 upgrade"
+Q = "<|>#|>"
+rel = f"relation{D}Objective Function f{Q}Aufgabe B6{Q}objective function{Q}f(x, y, z) = x² + 2y - z is the objective function."
+assert fix_gen(rel, "#", D).split(D) == ["relation", "Objective Function f", "Aufgabe B6", "objective function", "f(x, y, z) = x² + 2y - z is the objective function."], "relation <|>#|>"
+assert fix_gen(f"entity{D}A{Q}Concept{Q}Desc", "#", D).split(D) == ["entity", "A", "Concept", "Desc"], "entity <|>#|>"
+for good in (f"entity{D}a{D}b{D}c", f"relation{D}a{D}b{D}c{D}d", f"text a{Q}b outside a record", f"relation{D}a{D}b{D}c{D}d <|> x #|> y"):
+    assert fix_gen(good, "#", D) == good, good
 
 print("OK: patcher is idempotent, syntax-clean, refuses drifted sources, and fixes spaced delimiters")
