@@ -12,7 +12,7 @@ import sys
 import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "repairs"))
-from patch_flush_safety import DELIM_BRACKET_FIX, DELIM_LABEL_FIX, DELIM_PIPEGT_FIX, DELIM_PLACEHOLDER_FIX, DELIM_STUTTER_FIX, patch_file_atomic, patch_lightrag, patch_utils, patch_utils_glm, patch_utils_glm_comma, patch_utils_glm_generic  # noqa: E402
+from patch_flush_safety import DELIM_BRACKET_FIX, DELIM_JUNKTOK_FIX, DELIM_LABEL_FIX, DELIM_LABELKW_FIX, DELIM_PIPEGT_FIX, DELIM_PLACEHOLDER_FIX, DELIM_STUTTER_FIX, patch_file_atomic, patch_lightrag, patch_utils, patch_utils_glm, patch_utils_glm_comma, patch_utils_glm_generic  # noqa: E402
 
 FILE_ATOMIC = '''import os
 logger = None
@@ -155,11 +155,13 @@ assert fix_gen(rec, "#", D).split(D) == ["relation", "A", "B", "keywords", "desc
 for good in (
     "<|COMPLETE|>",
     f"relation{D}a{D}b{D}c{D}where $|x|<|y|$ holds",
-    f"entity{D}a{D}Concept<#=|>{D}c",
     f"entity{D}a{D}b<#$|>c<#~|>d",
     f"relation{D}a{D}b{D}where $<|x|$ holds",
 ):
     assert fix_gen(good, "#", D) == good, good
+
+# <#=|> is still not turned into a delimiter, but as a trailing junk token of a full-count field it is cut
+assert fix_gen(f"entity{D}a{D}Concept<#=|>{D}c", "#", D).split(D) == ["entity", "a", "Concept", "c"], "trailing <#=|> cut"
 
 # stuttered <#:|> variant, and upgrade of a venv that has only the generic block
 v1 = generic.replace(DELIM_STUTTER_FIX, "").replace(DELIM_BRACKET_FIX, "")
@@ -241,5 +243,52 @@ assert fix_gen(rel, "#", D).split(D) == ["relation", "Objective Function f", "Au
 assert fix_gen(f"entity{D}A{Q}Concept{Q}Desc", "#", D).split(D) == ["entity", "A", "Concept", "Desc"], "entity <|>#|>"
 for good in (f"entity{D}a{D}b{D}c", f"relation{D}a{D}b{D}c{D}d", f"text a{Q}b outside a record", f"relation{D}a{D}b{D}c{D}d <|> x #|> y"):
     assert fix_gen(good, "#", D) == good, good
+
+# labelled <|keywords|> delimiter (3 pieces), junk token in a full-count field; upgrades of older venvs
+v6 = generic.replace(DELIM_LABELKW_FIX, "")
+v7 = generic.replace(DELIM_JUNKTOK_FIX, "")
+v8 = generic.replace(DELIM_LABELKW_FIX, "").replace(DELIM_JUNKTOK_FIX, "").replace(DELIM_BRACKET_FIX, "")
+for n, v in (("v6", v6), ("v7", v7), ("v8", v8)):
+    assert v != generic and patch_utils_glm_generic(v) == (generic, "patched"), f"{n} upgrade"
+assert patch_utils_glm_generic(generic) == (generic, "already")
+rel = f"relation{D}Open-Top Rectangular Box{D}Aufgabe H2<|dimension labeling, supports|>The diagram supports the context."
+assert fix_gen(rel, "#", D).split(D) == ["relation", "Open-Top Rectangular Box", "Aufgabe H2", "dimension labeling, supports", "The diagram supports the context."], "labelled keywords"
+assert fix_gen(f"relation{D}A{D}B<|lacks|>desc", "#", D).split(D) == ["relation", "A", "B", "lacks", "desc"], "single-word label"
+for good in (
+    f"relation{D}A{D}B<|lab#el|>desc",
+    f"relation{D}A{D}B<|COMPLETE|>desc",
+    f"relation{D}A{D}B<|x|>y<|z|>w",  # two labels
+    f"relation{D}A{D}B<|x|>",  # nothing after
+    f"relation{D}A{D}<|x|>desc",  # nothing before
+    f"relation{D}A{D}B<|e.g. word|>desc",  # label with '.'
+    f"relation{D}A{D}B<|note: word|>desc",  # label with ':'
+    f"relation{D}A{D}B<|a; b|>desc",  # label with ';'
+    f"relation{D}A{D}B<|{'k' * 61}|>desc",  # label over 60 chars
+    f"relation{D}A{D}{'long prose target ' * 7}<|word|>desc",  # target over 100 chars
+    f"relation{D}A{D}A sentence. Then a name<|word|>desc",  # target holds a sentence end
+    "text B<|lacks|>desc outside a record",
+):
+    assert fix_gen(good, "#", D) == good, good
+# the 2-piece live case (relation without a separate target field): not converted
+good = f"relation{D}Open-Top Rectangular Box<|dimension labeling|>The variable l is centered."
+assert fix_gen(good, "#", D) == good, "2-piece labelled keywords"
+# boundary: label of exactly 60 chars and target of exactly 100 chars still convert
+assert fix_gen(f"relation{D}A{D}{'t' * 100}<|{'k' * 60}|>desc", "#", D).split(D) == ["relation", "A", "t" * 100, "k" * 60, "desc"], "labelled keywords at the limits"
+rel = f"relation{D}Elevation Angle Formula{D}Arcsine Function<#,#>applies{D}desc"
+assert fix_gen(rel, "#", D).split(D) == ["relation", "Elevation Angle Formula", "Arcsine Function", "applies", "desc"], "<#,#> regression"
+rec = f"entity{D}Transformation Theorem For Integrals{D}Concept<#,>{D}The theorem in which the Jacobian factor appears."
+assert fix_gen(rec, "#", D).split(D) == ["entity", "Transformation Theorem For Integrals", "Concept", "The theorem in which the Jacobian factor appears."], "trailing junk token"
+rec = f"entity{D}Arctangent Function{D}Concept<#$|>Concept{D}The function arctan."
+assert fix_gen(rec, "#", D).split(D) == ["entity", "Arctangent Function", "Concept", "The function arctan."], "junk token between copies"
+assert fix_gen(f"relation{D}A{D}B{D}a<#,>{D}Desc", "#", D).split(D) == ["relation", "A", "B", "a", "Desc"], "relation keywords junk"
+for good in (
+    f"entity{D}A{D}Concept<#$|>Other{D}Desc",
+    f"entity{D}A{D}Concept{D}Desc<#,>",
+    f"entity{D}Foo<|>{D}Concept{D}desc",  # bare <|> has no '#'
+    f"entity{D}Foo{D}Concept<|a|>{D}desc",  # token without '#'
+):
+    assert fix_gen(good, "#", D) == good, good
+assert fix_gen(f"entity{D}Name<#,>{D}Concept{D}desc", "#", D).split(D) == ["entity", "Name", "Concept", "desc"], "junk token in entity name"
+assert fix_gen(f"relation{D}A<#,>{D}B<#$|>B{D}kw{D}desc", "#", D).split(D) == ["relation", "A", "B", "kw", "desc"], "junk token in relation source and target"
 
 print("OK: patcher is idempotent, syntax-clean, refuses drifted sources, and fixes spaced delimiters")

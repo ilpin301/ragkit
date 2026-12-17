@@ -46,7 +46,11 @@ fields) before the generic count (MATH_RAG Math3-04, 2026-12-10). ``<[#|]`` is
 rewritten to ``<#:|>`` first, so the same two repairs cover it. ``<#, description:``
 (label in place of ``|>``, MATH_RAG 2026-12-14) becomes the delimiter in entity/relation
 records; a record that is still short stays dropped. ``<|>#|>`` (every delimiter of an
-entity/relation record written that way, MATH_RAG 2026-12-16) becomes the delimiter first.
+entity/relation record written that way, MATH_RAG 2026-12-16) becomes the delimiter first. A relation whose keywords field is written as a label
+(``tgt<|label|>description``, 3 pieces) gets the label as its keywords field. A junk
+token inside a full-count field (``Concept<#,>``, ``Concept<#$|>Concept``) is cut when
+it trails or sits between copies of the same text; the record-type and description
+fields are never touched.
 
 Exit 0 if every target ends up patched (or already was), 1 if an anchor was not
 found - upstream moved and the patch needs re-fitting. Never partially writes:
@@ -294,20 +298,50 @@ DELIM_PIPEGT_FIX = r'''    # ragkit: pipe-gt delimiter
 
 '''
 
+# the model writes "tgt<|keywords|>description" (3 pieces) for a relation; the label is the keywords field
+DELIM_LABELKW_FIX = r'''    # ragkit: labelled <|keywords|> delimiter
+    _f = record.split(tuple_delimiter)
+    if record.startswith("relation") and len(_f) == 3:
+        _m = list(re.finditer(r"<\|([^\W\d_][^|<>#]{0,80})\|>", _f[2]))
+        if len(_m) == 1 and _m[0].group(1).strip() != "COMPLETE":
+            _pre, _post = _f[2][: _m[0].start()], _f[2][_m[0].end() :]
+            _lab = _m[0].group(1).strip()
+            # label must look like a keyword phrase, the target like a name: else it is prose with a stray <|word|>
+            if _pre.strip() and _post.strip() and len(_lab) <= 60 and not re.search(r"[.:;]", _lab) and len(_pre.strip()) <= 100 and ". " not in _pre.strip():
+                record = tuple_delimiter.join(_f[:2] + [_pre, _m[0].group(1).strip(), _post])
+
+'''
+
+# a junk token in a full-count field (trailing, or between two copies of the same text) is cut; never the type or description field
+DELIM_JUNKTOK_FIX = r'''    # ragkit: junk token inside a full-count field
+    _n = 4 if record.startswith("entity") else 5 if record.startswith("relation") else 0
+    _f = record.split(tuple_delimiter)
+    if _n and len(_f) == _n:
+        _tok = re.compile(r"<(?=(?:(?![^\W\d_])[^\s<>]){0,7}#)(?:(?![^\W\d_])[^\s<>]){1,8}>+")
+        for _i in range(1, _n - 1):
+            _p = _tok.split(_f[_i])
+            if len(_p) > 1 and all(x in ("", _p[0]) for x in _p[1:]):
+                _f[_i] = _p[0]
+        record = tuple_delimiter.join(_f)
+
+'''
+
 _PIPEGT_MARK = "    # ragkit: pipe-gt delimiter\n"
 _PLACEHOLDER_MARK = "    # ragkit: placeholder field\n"
 _LABEL_MARK = "    # ragkit: labelled <#, description: delimiter\n"
 _BRACKET_MARK = "    # ragkit: bracket <[#|] delimiter\n"
 _STUTTER_MARK = "    # ragkit: stuttered <#:|> delimiter\n"
 _GENERIC_MARK = "    # ragkit: generic short-record delimiter repair\n"
+_LABELKW_MARK = "    # ragkit: labelled <|keywords|> delimiter\n"
+_JUNKTOK_MARK = "    # ragkit: junk token inside a full-count field\n"
 
 
 def patch_utils_glm_generic(src: str) -> tuple[str, str]:
-    """Return (new_source, status) for utils.py: label + bracket + stutter + generic + placeholder repair (end of the fixer).
+    """Return (new_source, status) for utils.py: label + bracket + labelled-keywords + stutter + generic + junk-token + placeholder repair (end of the fixer).
 
     Also upgrades a source that carries only some of these blocks.
     """
-    if _BRACKET_MARK in src and _PLACEHOLDER_MARK in src and _LABEL_MARK in src and _PIPEGT_MARK in src:
+    if all(m in src for m in (_BRACKET_MARK, _PLACEHOLDER_MARK, _LABEL_MARK, _PIPEGT_MARK, _LABELKW_MARK, _JUNKTOK_MARK)):
         return src, "already"
     if _GENERIC_MARK not in src:
         if src.count(_TAIL_ANCHOR) != 1:
@@ -316,8 +350,10 @@ def patch_utils_glm_generic(src: str) -> tuple[str, str]:
         src = src.replace(_TAIL_ANCHOR, head + DELIM_GENERIC_FIX + "    return record\n", 1)
     if _STUTTER_MARK not in src:
         src = src.replace(_GENERIC_MARK, DELIM_STUTTER_FIX + _GENERIC_MARK, 1)
+    if _LABELKW_MARK not in src:
+        src = src.replace(_STUTTER_MARK, DELIM_LABELKW_FIX + _STUTTER_MARK, 1)
     if _BRACKET_MARK not in src:
-        src = src.replace(_STUTTER_MARK, DELIM_BRACKET_FIX + _STUTTER_MARK, 1)
+        src = src.replace(_LABELKW_MARK, DELIM_BRACKET_FIX + _LABELKW_MARK, 1)
     if _LABEL_MARK not in src:
         src = src.replace(_BRACKET_MARK, DELIM_LABEL_FIX + _BRACKET_MARK, 1)
     if _PIPEGT_MARK not in src:
@@ -326,6 +362,8 @@ def patch_utils_glm_generic(src: str) -> tuple[str, str]:
         # after the generic repair's last statement, so it sees the repaired fields
         end = src.index("    return record\n", src.index(_GENERIC_MARK))
         src = src[:end] + DELIM_PLACEHOLDER_FIX + src[end:]
+    if _JUNKTOK_MARK not in src:
+        src = src.replace(_PLACEHOLDER_MARK, DELIM_JUNKTOK_FIX + _PLACEHOLDER_MARK, 1)
     return src, "patched"
 
 
